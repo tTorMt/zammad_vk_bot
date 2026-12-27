@@ -57,22 +57,6 @@ final class VkClient
     }
 
     /**
-     * Строка, которой нужно ответить на событие confirmation. Берётся только из VK_CONFIRMATION_CODE
-     * (.env или переменные окружения); без неё приёмник не считается авторизованным.
-     *
-     * @throws VkApiException
-     */
-    public function confirm(): string
-    {
-        $code = trim(Env::load()['VK_CONFIRMATION_CODE'] ?? '');
-        if ($code === '') {
-            throw new VkApiException('VK_CONFIRMATION_CODE не задан в .env или окружении');
-        }
-
-        return $code;
-    }
-
-    /**
      * @throws VkApiException
      */
     public function sendMessage(int $peerId, string $text, ?int $randomId = null): VkSentMessage

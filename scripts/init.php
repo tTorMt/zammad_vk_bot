@@ -20,25 +20,20 @@ function fail(string $message): never
     exit(1);
 }
 
-$env = Env::load();
+try {
+    $config = Env::db();
+} catch (\RuntimeException $e) {
+    fail($e->getMessage());
+}
 
-$host = trim($env['DB_HOST'] ?? 'mysql');
-$port = (int) ($env['DB_PORT'] ?? 3306);
-$name = trim($env['DB_NAME'] ?? '');
-$user = trim($env['DB_USER'] ?? '');
-$password = $env['DB_PASSWORD'] ?? '';
+$host = $config['host'];
+$port = $config['port'];
+$name = $config['name'];
+$user = $config['user'];
+$password = $config['password'];
 
-if ($host === '') {
-    fail('DB_HOST не задан в .env');
-}
-if ($port <= 0) {
-    fail('DB_PORT должен быть положительным числом');
-}
-if ($name === '' || !preg_match('/^[A-Za-z0-9_]+$/', $name)) {
-    fail('DB_NAME не задан или содержит недопустимые символы (разрешены A-Za-z0-9_)');
-}
-if ($user === '') {
-    fail('DB_USER не задан в .env');
+if (!preg_match('/^[A-Za-z0-9_]+$/', $name)) {
+    fail('DB_NAME содержит недопустимые символы (разрешены A-Za-z0-9_)');
 }
 
 $schemaPath = __DIR__ . '/../sql/schema.sql';
