@@ -5,7 +5,7 @@ ARG HOST_GID=1000
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends git unzip libonig-dev \
-    && docker-php-ext-install -j"$(nproc)" mysqli mbstring \
+    && docker-php-ext-install -j"$(nproc)" mysqli mbstring pcntl \
     && groupmod -o -g "${HOST_GID}" www-data \
     && usermod -o -u "${HOST_UID}" -g "${HOST_GID}" www-data \
     && apt-get purge -y --auto-remove $PHPIZE_DEPS \

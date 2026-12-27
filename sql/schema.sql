@@ -4,7 +4,9 @@
 CREATE TABLE IF NOT EXISTS vk_event (
     message_id BIGINT UNSIGNED NOT NULL,
     user_id BIGINT UNSIGNED NOT NULL,
-    processed TINYINT(1) NOT NULL DEFAULT 0,
+    processed TINYINT NOT NULL DEFAULT 0,
+    retries_count INT UNSIGNED NOT NULL DEFAULT 0,
+    last_error TEXT NULL,
     PRIMARY KEY (message_id),
     KEY idx_vk_event_user_id (user_id),
     KEY idx_vk_event_processed (processed)
@@ -12,10 +14,13 @@ CREATE TABLE IF NOT EXISTS vk_event (
 
 CREATE TABLE IF NOT EXISTS vk_message (
     message_id BIGINT UNSIGNED NOT NULL,
-    zammad_message_id BIGINT UNSIGNED NULL,
+    user_id BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    zammad_message_id BIGINT NULL,
+    text TEXT NULL,
     retries_count INT UNSIGNED NOT NULL DEFAULT 0,
     last_error TEXT NULL,
     PRIMARY KEY (message_id),
+    KEY idx_vk_message_user_id (user_id, message_id),
     KEY idx_vk_message_zammad_message_id (zammad_message_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 

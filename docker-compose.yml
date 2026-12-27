@@ -62,7 +62,8 @@ services:
     profiles: ["queue"]
     restart: unless-stopped
     user: www-data
-    stop_grace_period: 150s
+    stop_signal: SIGTERM
+    stop_grace_period: 300s
     depends_on:
       mysql:
         condition: service_healthy
@@ -80,6 +81,7 @@ services:
     <<: *php
     profiles: ["tools"]
     user: www-data
+    stop_signal: SIGTERM
     entrypoint: ["php"]
     depends_on:
       mysql:
