@@ -33,30 +33,6 @@ final class VkClient
     }
 
     /**
-     * Проверка входящего события Callback API: secret и group_id.
-     * Пустое значение в настройках означает, что проверка этого поля отключена.
-     *
-     * @param array<string, mixed>|null $payload
-     */
-    public static function isValid(?array $payload, string $secret, string $groupId): bool
-    {
-        if ($secret === '' && $groupId === '') {
-            return true;
-        }
-        if ($payload === null) {
-            return false;
-        }
-        if ($secret !== '' && !hash_equals($secret, (string) ($payload['secret'] ?? ''))) {
-            return false;
-        }
-        if ($groupId !== '' && (string) ($payload['group_id'] ?? '') !== ltrim($groupId, '-')) {
-            return false;
-        }
-
-        return true;
-    }
-
-    /**
      * @throws VkApiException
      */
     public function sendMessage(int $peerId, string $text, ?int $randomId = null): VkSentMessage
