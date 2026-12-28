@@ -33,6 +33,25 @@ final class FileDownloader
     }
 
     /**
+     * Проверяет доступность файла по ссылке запросом HEAD (редиректы отслеживаются).
+     */
+    public function isAvailable(string $url): bool
+    {
+        $scheme = strtolower((string) parse_url($url, PHP_URL_SCHEME));
+        if ($scheme !== 'http' && $scheme !== 'https') {
+            return false;
+        }
+
+        try {
+            $response = $this->http->request('HEAD', $url, $this->baseOptions() + ['http_errors' => false]);
+        } catch (GuzzleException) {
+            return false;
+        }
+
+        return $response->getStatusCode() === 200;
+    }
+
+    /**
      * Размер файла по Content-Length ответа на HEAD; null, если сервер его не сообщил.
      */
     public function probeSize(string $url): ?int

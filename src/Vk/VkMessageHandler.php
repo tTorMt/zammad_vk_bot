@@ -100,14 +100,15 @@ final class VkMessageHandler
     }
 
     /**
-     * Разбирает сообщение. Если у вложений нет ссылок, один раз перечитывает сообщение из VK по его id.
+     * Разбирает сообщение. Если у вложений нет ссылок или ссылки недоступны,
+     * один раз перечитывает сообщение из VK по его id.
      */
     private function render(VkMessage $message): VkRendering
     {
         $rendering = new VkRendering();
         $this->collect($message->toArray(), 0, $rendering, $rendering->blocks);
 
-        if ($rendering->missing !== [] && $message->getId() > 0) {
+        if ($this->needsRefresh($rendering) && $message->getId() > 0) {
             try {
                 $fresh = $this->vk->getMessageById($message->getId());
             } catch (VkApiException $e) {
@@ -124,6 +125,24 @@ final class VkMessageHandler
         }
 
         return $rendering;
+    }
+
+    /**
+     * Нужно ли перечитать сообщение из VK: нет ссылки на вложение или ссылка недоступна.
+     */
+    private function needsRefresh(VkRendering $rendering): bool
+    {
+        if ($rendering->missing !== []) {
+            return true;
+        }
+
+        foreach ($rendering->files as $file) {
+            if (!$this->downloader->isAvailable($file->url)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
