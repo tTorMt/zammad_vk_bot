@@ -4,25 +4,238 @@ declare(strict_types=1);
 
 namespace ZammadVkBot\Zammad;
 
+use GuzzleHttp\Client;
+use GuzzleHttp\Exception\GuzzleException;
+use ZammadVkBot\Vk\models\VkUser;
+use ZammadVkBot\Vk\VkApiException;
+use ZammadVkBot\Vk\VkClient;
+
 /**
- * Мокап клиента Zammad: запросов не делает, возвращает случайные id.
- * Все ошибки клиента должны выбрасываться как ZammadException, повторы запросов будут внутри клиента.
+ * Клиент REST API Zammad. Все ошибки выбрасываются как ZammadException,
+ * код исключения равен HTTP-статусу ответа (0, если ответа не было).
  */
-class ZammadClient
+final class ZammadClient
 {
+    /** Сколько раз повторяем запрос после первой неудачной попытки. */
+    public const RETRIES = 3;
+    public const TIMEOUT = 180;
+    public const CONNECTION_TIMEOUT = 60;
+
+    /** Домен логина клиента: {vk_user_id}@vk.local */
+    public const LOGIN_DOMAIN = 'vk.local';
+
+    private const ERROR_BODY_LENGTH = 500;
+
+    private Client $http;
+
     /**
+     * @param string $baseUrl адрес Zammad без /api/v1, например https://zammad.example.com
+     * @param string $group группа Zammad, в которой создаются тикеты
+     * @param int $retryDelayMs пауза перед первым повтором, дальше удваивается
+     */
+    public function __construct(
+        string $baseUrl,
+        private readonly string $apiToken,
+        private readonly string $group,
+        private readonly VkClient $vk,
+        ?Client $http = null,
+        private readonly int $retryDelayMs = 1000,
+    ) {
+        $this->http = $http ?? new Client(['base_uri' => rtrim($baseUrl, '/') . '/api/v1/']);
+    }
+
+    /**
+     * Создаёт клиента {vk_user_id}@vk.local (если его ещё нет) и тикет от его имени.
+     * ФИО берётся из VK; если получить его не удалось, имя в Zammad остаётся пустым.
+     *
+     * @return int id тикета
      * @throws ZammadException
      */
     public function createTicket(int $vkUserId): int
     {
-        return random_int(1, 2000000000);
+        $login = self::login($vkUserId);
+        $vkUser = $this->fetchVkUser($vkUserId);
+
+        $customerId = $this->findUserId($login) ?? $this->createUser($login, $vkUserId, $vkUser);
+
+        $fullName = $vkUser?->getFullName() ?? '';
+        $ticket = $this->send('POST', 'tickets', [
+            'json' => [
+                'title' => 'Диалог VK: ' . ($fullName !== '' ? $fullName : $vkUserId),
+                'group' => $this->group,
+                'customer_id' => $customerId,
+                // Zammad не создаёт тикет без статьи, поэтому первая статья служебная
+                'article' => [
+                    'subject' => 'Диалог VK',
+                    'body' => 'Тикет создан ботом из диалога VK https://vk.com/id' . $vkUserId,
+                    'type' => 'note',
+                    'sender' => 'System',
+                    'internal' => true,
+                ],
+            ],
+        ]);
+
+        return $this->extractId($ticket, 'tickets');
+    }
+
+    /**
+     * Статья типа Note от Customer, видимая агентам и клиенту (не internal).
+     *
+     * @return int id статьи
+     * @throws ZammadException
+     */
+    public function createArticle(int $ticketId, string $body): int
+    {
+        $article = $this->send('POST', 'ticket_articles', [
+            'json' => [
+                'ticket_id' => $ticketId,
+                'body' => $body,
+                'content_type' => 'text/plain',
+                'type' => 'note',
+                'sender' => 'Customer',
+                'internal' => false,
+            ],
+        ]);
+
+        return $this->extractId($article, 'ticket_articles');
+    }
+
+    public static function login(int $vkUserId): string
+    {
+        return $vkUserId . '@' . self::LOGIN_DOMAIN;
+    }
+
+    private function fetchVkUser(int $vkUserId): ?VkUser
+    {
+        try {
+            return $this->vk->getUser($vkUserId);
+        } catch (VkApiException) {
+            // без имени тикет создать можно: логина достаточно
+            return null;
+        }
     }
 
     /**
      * @throws ZammadException
      */
-    public function createArticle(int $ticketId, string $body): int
+    private function findUserId(string $login): ?int
     {
-        return random_int(1, 2000000000);
+        $users = $this->send('GET', 'users/search', [
+            'query' => ['query' => $login, 'limit' => 10],
+        ]);
+
+        foreach ($users as $user) {
+            if (is_array($user) && isset($user['id']) && strcasecmp((string) ($user['login'] ?? ''), $login) === 0) {
+                return (int) $user['id'];
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Email равен логину: без него и без имени Zammad не создаст пользователя.
+     *
+     * @throws ZammadException
+     */
+    private function createUser(string $login, int $vkUserId, ?VkUser $vkUser): int
+    {
+        try {
+            $user = $this->send('POST', 'users', [
+                'json' => [
+                    'login' => $login,
+                    'email' => $login,
+                    'firstname' => $vkUser?->getFirstName() ?? '',
+                    'lastname' => $vkUser?->getLastName() ?? '',
+                    'note' => 'VK: https://vk.com/id' . $vkUserId,
+                    'roles' => ['Customer'],
+                ],
+            ]);
+        } catch (ZammadException $e) {
+            // 422: пользователь уже есть (параллельный запрос или поиск не успел его увидеть)
+            $existingId = $e->getCode() === 422 ? $this->findUserId($login) : null;
+            if ($existingId === null) {
+                throw $e;
+            }
+
+            return $existingId;
+        }
+
+        return $this->extractId($user, 'users');
+    }
+
+    /**
+     * @param array<mixed> $data
+     * @throws ZammadException
+     */
+    private function extractId(array $data, string $path): int
+    {
+        $id = $data['id'] ?? null;
+        if (!is_int($id) || $id < 1) {
+            throw new ZammadException($path . ': в ответе Zammad нет id');
+        }
+
+        return $id;
+    }
+
+    /**
+     * Общая отправка запроса. Сетевые ошибки, 5xx, 408 и 429 повторяются до RETRIES раз
+     * с растущей паузой, остальные ошибки (4xx) повтор не лечит и выбрасываются сразу.
+     *
+     * @param array<string, mixed> $options опции Guzzle (json, query)
+     * @return array<mixed> декодированный JSON ответа
+     * @throws ZammadException
+     */
+    private function send(string $method, string $path, array $options = []): array
+    {
+        $options += [
+            'headers' => ['Authorization' => 'Token token=' . $this->apiToken, 'Accept' => 'application/json'],
+            'connect_timeout' => self::CONNECTION_TIMEOUT,
+            'timeout' => self::TIMEOUT,
+            'http_errors' => false,
+        ];
+        $label = $method . ' ' . $path;
+        $lastError = null;
+
+        for ($attempt = 0; $attempt <= self::RETRIES; $attempt++) {
+            if ($attempt > 0) {
+                usleep($this->retryDelayMs * 1000 * (2 ** ($attempt - 1)));
+            }
+
+            try {
+                $response = $this->http->request($method, $path, $options);
+            } catch (GuzzleException $e) {
+                $lastError = new ZammadException($label . ': ' . $e->getMessage(), 0, $e);
+                continue;
+            }
+
+            $status = $response->getStatusCode();
+            $body = (string) $response->getBody();
+
+            if ($status >= 200 && $status < 300) {
+                $data = json_decode($body, true);
+                if (!is_array($data)) {
+                    $lastError = new ZammadException($label . ': некорректный ответ Zammad', $status);
+                    continue;
+                }
+
+                return $data;
+            }
+
+            $error = new ZammadException(
+                sprintf('%s: HTTP %d: %s', $label, $status, mb_substr($body, 0, self::ERROR_BODY_LENGTH)),
+                $status,
+            );
+            if ($status < 500 && $status !== 408 && $status !== 429) {
+                throw $error;
+            }
+            $lastError = $error;
+        }
+
+        throw new ZammadException(
+            sprintf('%s: не удалось выполнить запрос за %d попыток: %s', $label, self::RETRIES + 1, $lastError?->getMessage()),
+            $lastError?->getCode() ?? 0,
+            $lastError,
+        );
     }
 }

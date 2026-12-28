@@ -38,7 +38,14 @@ $db = new mysqli($config['host'], $config['user'], $config['password'], $config[
 $db->set_charset('utf8mb4');
 
 $vk = new VkClient(Env::require('VK_ACCESS_TOKEN'), Env::get('VK_API_VERSION', '5.199') ?? '5.199');
-$worker = new InWorker($db, $vk, new ZammadClient(), $logger);
+$zammadConfig = Env::requireAll(['ZAMMAD_URL', 'ZAMMAD_API_TOKEN']);
+$zammad = new ZammadClient(
+    $zammadConfig['ZAMMAD_URL'],
+    $zammadConfig['ZAMMAD_API_TOKEN'],
+    Env::get('ZAMMAD_GROUP', 'VK') ?? 'VK',
+    $vk,
+);
+$worker = new InWorker($db, $vk, $zammad, $logger);
 
 if (function_exists('pcntl_async_signals')) {
     pcntl_async_signals(true);
