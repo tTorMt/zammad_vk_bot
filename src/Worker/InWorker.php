@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace ZammadVkBot\Worker;
 
 use mysqli;
-use ZammadVkBot\Vk\models\VkMessage;
 use ZammadVkBot\Vk\VkClient;
 use ZammadVkBot\Zammad\ZammadClient;
 use ZammadVkBot\Zammad\ZammadException;
@@ -13,7 +12,7 @@ use ZammadVkBot\Zammad\ZammadException;
 /**
  * Входящий воркер: берёт необработанные события vk_event и передаёт сообщения VK в Zammad.
  *
- * Нет тикета: создаётся тикет, в Zammad уходит одна статья с историей последних HISTORY_COUNT сообщений.
+ * Нет тикета: создаётся тикет, последние HISTORY_COUNT сообщений диалога уходят в Zammad отдельными статьями.
  * Есть тикет: докачиваются новые входящие сообщения, каждое уходит в Zammad отдельной статьёй.
  *
  * Ошибки: до MAX_ATTEMPTS попыток на событие (ошибки Zammad не повторяются, ретраи будут в ZammadClient),
@@ -21,8 +20,8 @@ use ZammadVkBot\Zammad\ZammadException;
  */
 final class InWorker
 {
-    /** Сколько последних сообщений диалога попадает в статью с историей (не больше VkClient::MAX_HISTORY_COUNT). */
-    public const HISTORY_COUNT = 20;
+    /** Сколько последних сообщений диалога передаётся отдельными статьями при создании тикета (не больше VkClient::MAX_HISTORY_COUNT). */
+    public const HISTORY_COUNT = 10;
 
     /** Значение vk_message.zammad_message_id для сообщений, не отправленных в Zammad отдельной статьёй. */
     public const NOT_SENT = -1;
@@ -178,7 +177,7 @@ final class InWorker
     }
 
     /**
-     * Тикета нет: создаём тикет и статью с историей.
+     * Тикета нет: создаём тикет и отдельную статью для каждого сообщения из последних HISTORY_COUNT.
      *
      * @return int id самого нового сообщения, вошедшего в историю
      */
@@ -194,10 +193,18 @@ final class InWorker
             return 0;
         }
 
-        $articleId = $this->zammad->createArticle($ticketId, $this->formatHistory($history));
+        $articleIds = [];
+        foreach ($history as $message) {
+            $text = $message->getText();
+            $body = $text !== '' ? $text : self::EMPTY_TEXT;
+            // исходящие сообщения сообщества — внутренними заметками, чтобы не отправить их обратно в VK
+            $articleIds[$message->getId()] = $message->isOut()
+                ? $this->zammad->createInternalNote($ticketId, $body)
+                : $this->zammad->createArticle($ticketId, $body);
+        }
 
         $this->db->begin_transaction();
-        // всё, что накопилось в vk_message до создания тикета, в Zammad отдельными статьями не пойдёт
+        // всё, что накопилось в vk_message до создания тикета и не попало в историю, в Zammad не пойдёт
         $this->db->execute_query(
             'UPDATE vk_message SET zammad_message_id = ? WHERE user_id = ? AND zammad_message_id IS NULL',
             [self::NOT_SENT, $userId],
@@ -206,7 +213,7 @@ final class InWorker
             $this->db->execute_query(
                 'INSERT INTO vk_message (message_id, user_id, zammad_message_id, text) VALUES (?, ?, ?, ?) AS new
                  ON DUPLICATE KEY UPDATE user_id = new.user_id, zammad_message_id = new.zammad_message_id, text = new.text',
-                [$message->getId(), $userId, $articleId, $message->getText()],
+                [$message->getId(), $userId, $articleIds[$message->getId()], $message->getText()],
             );
         }
         $this->db->commit();
@@ -281,24 +288,6 @@ final class InWorker
         )->fetch_assoc();
 
         return max(0, (int) ($row['id'] ?? 0) - 1);
-    }
-
-    /**
-     * @param list<VkMessage> $history
-     */
-    private function formatHistory(array $history): string
-    {
-        $lines = [];
-        foreach ($history as $message) {
-            $lines[] = sprintf(
-                '[%s] %s: %s',
-                date('Y-m-d H:i:s', $message->getDate()),
-                $message->isOut() ? 'Сообщество' : 'Клиент',
-                $message->getText() !== '' ? $message->getText() : self::EMPTY_TEXT,
-            );
-        }
-
-        return implode("\n", $lines);
     }
 
     /**
