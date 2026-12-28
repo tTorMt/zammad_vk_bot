@@ -48,7 +48,28 @@ final class FileDownloader
             return false;
         }
 
-        return $response->getStatusCode() === 200;
+        $status = $response->getStatusCode();
+        if ($status === 200) {
+            return true;
+        }
+        if (!in_array($status, [405, 418, 501], true)) {
+            return false;
+        }
+
+        // Некоторые CDN (например, стикеры VK) отвечают на HEAD 418, но отдают файл по GET
+        try {
+            $response = $this->http->request('GET', $url, $this->baseOptions() + [
+                'http_errors' => false,
+                'stream' => true,
+                'headers' => ['Range' => 'bytes=0-0'],
+            ]);
+            $status = $response->getStatusCode();
+            $response->getBody()->close();
+        } catch (GuzzleException) {
+            return false;
+        }
+
+        return $status >= 200 && $status < 300;
     }
 
     /**

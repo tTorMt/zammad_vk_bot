@@ -197,6 +197,13 @@ final class InWorker
         // статья и запись в vk_message делаются по одному сообщению: если что-то сорвётся, повтор пойдёт по ветке «тикет есть»
         $lastId = 0;
         foreach ($history as $i => $message) {
+            // в вебхуке VK присылает более полный JSON (например, стикер с изображениями), чем messages.getHistory
+            $row = $this->db->execute_query('SELECT body FROM vk_message WHERE message_id = ?', [$message->getId()])->fetch_assoc();
+            $stored = VkMessage::fromJson($row['body'] ?? null);
+            if ($stored !== null) {
+                $message = $stored;
+            }
+
             $this->sendMessage($ticketId, $userId, $message);
             $lastId = $message->getId();
             unset($history[$i], $message);
@@ -227,7 +234,7 @@ final class InWorker
             if (!$message->isOut()) {
                 $this->db->execute_query(
                     'INSERT INTO vk_message (message_id, user_id, body) VALUES (?, ?, ?) AS new
-                     ON DUPLICATE KEY UPDATE user_id = new.user_id, body = new.body',
+                     ON DUPLICATE KEY UPDATE user_id = new.user_id',
                     [$message->getId(), $userId, $message->toJson()],
                 );
             }
@@ -275,7 +282,7 @@ final class InWorker
         // JSON с вложениями записывается до долгой загрузки файлов и не держится в памяти
         $this->db->execute_query(
             'INSERT INTO vk_message (message_id, user_id, body) VALUES (?, ?, ?) AS new
-             ON DUPLICATE KEY UPDATE user_id = new.user_id, body = new.body',
+             ON DUPLICATE KEY UPDATE user_id = new.user_id',
             [$messageId, $userId, $message->toJson()],
         );
 

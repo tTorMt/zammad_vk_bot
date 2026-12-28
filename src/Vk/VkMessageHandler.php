@@ -119,7 +119,12 @@ final class VkMessageHandler
             if ($fresh !== null) {
                 $reloaded = new VkRendering();
                 $this->collect($fresh->toArray(), 0, $reloaded, $reloaded->blocks);
-                $rendering = $reloaded;
+                if (
+                    count($reloaded->files) >= count($rendering->files)
+                    && count($reloaded->missing) <= count($rendering->missing)
+                ) {
+                    $rendering = $reloaded;
+                }
             }
             unset($fresh);
         }
@@ -276,11 +281,20 @@ final class VkMessageHandler
 
             case 'sticker':
                 $url = $this->stickerUrl((array) ($a['images'] ?? []));
-                if ($url !== null) {
-                    $r->files[] = new VkFileRef($url, 'sticker' . ($a['sticker_id'] ?? $ref) . '.' . $this->extension($url, 'png'), 'image/png');
+                if ($url === null) {
+                    $url = $this->stickerUrl((array) ($a['images_with_background'] ?? []));
                 }
 
-                return ['[Стикер]'];
+                $filename = 'sticker' . ($a['sticker_id'] ?? $ref) . '.' . $this->extension($url ?? '', 'png');
+                if ($url === null) {
+                    $r->missing[] = 'Стикер ' . $filename;
+                } else {
+                    $r->files[] = new VkFileRef($url, $filename, 'image/png');
+                }
+
+                $name = trim((string) ($a['title'] ?? $a['name'] ?? ''));
+
+                return ['(стикер: ' . ($name !== '' ? $name : $filename) . ')'];
 
             case 'video':
                 return ['Видео' . (($a['title'] ?? '') !== '' ? ' «' . $a['title'] . '»' : '') . ': https://vk.com/video' . $ref];
