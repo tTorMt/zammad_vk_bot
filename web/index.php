@@ -7,6 +7,7 @@ require __DIR__ . '/../vendor/autoload.php';
 use ZammadVkBot\helpers\RequestParser;
 use ZammadVkBot\Vk\VkWebhookHandler;
 use ZammadVkBot\Vk\WebhookLog;
+use ZammadVkBot\Zammad\ZammadWebhookHandler;
 
 function respond(int $status, string $body): void
 {
@@ -66,8 +67,46 @@ switch ($request->getPath()) {
         break;
 
     case '/webhook/zammad':
-        // В разработке
-        respond(200, 'ok');
+        $status = 200;
+        $body = 'ok';
+
+        try {
+            $payload = $request->getPayload();
+
+            if (!$request->isPost() || $payload === null) {
+                $status = 400;
+                $body = 'fail';
+            } else {
+                $handler = new ZammadWebhookHandler();
+
+                if (!$handler->verifySignature($request->getRawBody(), $request->getHeaders()['X-Hub-Signature'] ?? null)) {
+                    $status = 403;
+                    $body = 'fail';
+                } else {
+                    $handler->handle($payload);
+                }
+            }
+        } catch (\Throwable $e) {
+            $status = 500;
+            $body = 'fail';
+            WebhookLog::writeError($e, [
+                'method' => $request->getMethod(),
+                'uri' => $request->getUri(),
+                'ip' => $request->getIp(),
+            ], WebhookLog::ZAMMAD_ERROR_FILE);
+        }
+
+        WebhookLog::write('request', [
+            'ip' => $request->getIp(),
+            'method' => $request->getMethod(),
+            'uri' => $request->getUri(),
+            'headers' => $request->getHeaders(),
+            'body' => $request->getPayload() ?? $request->getRawBody(),
+            'response_status' => $status,
+            'response_body' => $body,
+        ], WebhookLog::ZAMMAD_FILE);
+
+        respond($status, $body);
         break;
 
     default:

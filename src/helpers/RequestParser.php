@@ -6,7 +6,7 @@ namespace ZammadVkBot\helpers;
 
 final class RequestParser
 {
-    private const LOGGED_HEADERS = ['User-Agent', 'Content-Type', 'X-Forwarded-For', 'X-Real-IP', 'Host'];
+    private const LOGGED_HEADERS = ['User-Agent', 'Content-Type', 'X-Forwarded-For', 'X-Real-IP', 'Host', 'X-Hub-Signature'];
 
     /** @var array<string, mixed>|null */
     private readonly ?array $payload;

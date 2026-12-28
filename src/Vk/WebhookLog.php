@@ -9,25 +9,27 @@ use ZammadVkBot\Env;
 final class WebhookLog
 {
     public const FILE = 'logs/vk_webhook.log';
-    public const ERROR_FILE = 'logs/webhook_errors.log';
-    private const MASKED_KEYS = ['secret', 'secret_key', 'access_token'];
+    public const ZAMMAD_FILE = 'logs/zammad_webhook.log';
+    public const ERROR_FILE = 'logs/vk_webhook_error.log';
+    public const ZAMMAD_ERROR_FILE = 'logs/zammad_webhook_error.log';
+    private const MASKED_KEYS = ['secret', 'secret_key', 'access_token', 'X-Hub-Signature'];
 
-    public static function path(): string
+    public static function path(string $file = self::FILE): string
     {
-        return Env::path() . '/' . self::FILE;
+        return Env::path() . '/' . $file;
     }
 
-    public static function errorPath(): string
+    public static function errorPath(string $file = self::ERROR_FILE): string
     {
-        return Env::path() . '/' . self::ERROR_FILE;
+        return Env::path() . '/' . $file;
     }
 
     /**
-     * Ошибки обработки вебхука: отдельный файл logs/webhook_errors.log.
+     * Ошибки обработки вебхука: отдельный файл на источник (по умолчанию logs/vk_webhook_error.log).
      *
      * @param array<string, mixed> $context
      */
-    public static function writeError(\Throwable $e, array $context = []): void
+    public static function writeError(\Throwable $e, array $context = [], string $logFile = self::ERROR_FILE): void
     {
         $line = sprintf(
             "[%s] %s %s\n",
@@ -41,7 +43,7 @@ final class WebhookLog
             ]), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE),
         );
 
-        $file = self::errorPath();
+        $file = self::errorPath($logFile);
         self::ensureDir($file);
         @file_put_contents($file, $line, FILE_APPEND | LOCK_EX);
     }
@@ -51,7 +53,7 @@ final class WebhookLog
      *
      * @param array<string, mixed> $context
      */
-    public static function write(string $event, array $context = []): void
+    public static function write(string $event, array $context = [], string $logFile = self::FILE): void
     {
         $line = sprintf(
             "[%s] %s %s\n",
@@ -60,7 +62,7 @@ final class WebhookLog
             json_encode(self::maskSecret($context), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE),
         );
 
-        $file = self::path();
+        $file = self::path($logFile);
         self::ensureDir($file);
         @file_put_contents($file, $line, FILE_APPEND | LOCK_EX);
     }
