@@ -34,6 +34,23 @@ final class ZammadWebhookHandler
     }
 
     /**
+     * Проверка Bearer-токена из заголовка Authorization (Zammad → Authentication → Bearer Token).
+     *
+     * @throws \RuntimeException если BOT_ZAMMAD_TOKEN не задан
+     */
+    public function verifyToken(?string $authorizationHeader): bool
+    {
+        $expected = Env::require('BOT_ZAMMAD_TOKEN');
+
+        $header = trim((string) $authorizationHeader);
+        if (!preg_match('/^Bearer\s+(\S+)$/i', $header, $matches)) {
+            return false;
+        }
+
+        return hash_equals($expected, $matches[1]);
+    }
+
+    /**
      * Сохраняет статью из вебхука в zammad_message.
      *
      * @param array<string, mixed> $payload

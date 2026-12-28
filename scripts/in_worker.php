@@ -38,11 +38,11 @@ $db = new mysqli($config['host'], $config['user'], $config['password'], $config[
 $db->set_charset('utf8mb4');
 
 $vk = new VkClient(Env::require('VK_ACCESS_TOKEN'), Env::get('VK_API_VERSION', '5.199') ?? '5.199');
-$zammadConfig = Env::requireAll(['ZAMMAD_URL', 'ZAMMAD_API_TOKEN']);
+$zammadConfig = Env::requireAll(['ZAMMAD_URL', 'ZAMMAD_API_TOKEN', 'ZAMMAD_GROUP']);
 $zammad = new ZammadClient(
     $zammadConfig['ZAMMAD_URL'],
     $zammadConfig['ZAMMAD_API_TOKEN'],
-    Env::get('ZAMMAD_GROUP', 'VK') ?? 'VK',
+    $zammadConfig['ZAMMAD_GROUP'],
     $vk,
 );
 $worker = new InWorker($db, $vk, $zammad, $logger);

@@ -29,7 +29,7 @@ final class Env
         foreach ([
             'DB_HOST', 'DB_PORT', 'DB_NAME', 'DB_USER', 'DB_PASSWORD',
             'VK_GROUP_ID', 'VK_ACCESS_TOKEN', 'VK_CALLBACK_SECRET', 'VK_CONFIRMATION_CODE', 'VK_API_VERSION', 'VK_CALLBACK_URL', 'VK_CALLBACK_TITLE',
-            'ZAMMAD_URL', 'ZAMMAD_API_TOKEN', 'ZAMMAD_GROUP', 'ZAMMAD_WEBHOOK_SECRET',
+            'ZAMMAD_URL', 'ZAMMAD_API_TOKEN', 'ZAMMAD_GROUP', 'ZAMMAD_WEBHOOK_SECRET', 'ZAMMAD_BOT_USER_ID', 'BOT_ZAMMAD_TOKEN',
         ] as $key) {
             if (!isset($values[$key]) && getenv($key) !== false) {
                 $values[$key] = (string) getenv($key);

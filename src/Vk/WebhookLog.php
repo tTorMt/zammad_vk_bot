@@ -12,7 +12,7 @@ final class WebhookLog
     public const ZAMMAD_FILE = 'logs/zammad_webhook.log';
     public const ERROR_FILE = 'logs/vk_webhook_error.log';
     public const ZAMMAD_ERROR_FILE = 'logs/zammad_webhook_error.log';
-    private const MASKED_KEYS = ['secret', 'secret_key', 'access_token', 'X-Hub-Signature'];
+    private const MASKED_KEYS = ['secret', 'secret_key', 'access_token', 'X-Hub-Signature', 'Authorization', 'authorization'];
 
     public static function path(string $file = self::FILE): string
     {

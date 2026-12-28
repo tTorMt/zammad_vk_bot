@@ -79,7 +79,9 @@ switch ($request->getPath()) {
             } else {
                 $handler = new ZammadWebhookHandler();
 
-                if (!$handler->verifySignature($request->getRawBody(), $request->getHeaders()['X-Hub-Signature'] ?? null)) {
+                if (!$handler->verifyToken($request->getHeaders()['Authorization'] ?? null)
+                    || !$handler->verifySignature($request->getRawBody(), $request->getHeaders()['X-Hub-Signature'] ?? null)
+                ) {
                     $status = 403;
                     $body = 'fail';
                 } else {
