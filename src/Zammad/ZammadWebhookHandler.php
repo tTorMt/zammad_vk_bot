@@ -8,7 +8,7 @@ use mysqli;
 use ZammadVkBot\Env;
 
 /**
- * Обработчик вебхука Zammad: сохраняет id и текст статьи в MySQL (zammad_message).
+ * Обработчик вебхука Zammad: сохраняет id, тикет и текст статьи в MySQL (zammad_message).
  */
 final class ZammadWebhookHandler
 {
@@ -68,13 +68,18 @@ final class ZammadWebhookHandler
             throw new \RuntimeException('В вебхуке Zammad отсутствует id статьи');
         }
 
+        $ticketId = (int) ($article['ticket_id'] ?? $payload['ticket']['id'] ?? 0);
+        if ($ticketId <= 0) {
+            throw new \RuntimeException('В вебхуке Zammad отсутствует id тикета');
+        }
+
         $text = (string) ($article['body'] ?? '');
 
         $stmt = $this->db()->prepare(
-            'INSERT INTO zammad_message (zammad_message_id, text) VALUES (?, ?) AS new
-             ON DUPLICATE KEY UPDATE text = new.text',
+            'INSERT INTO zammad_message (zammad_message_id, ticket_id, text) VALUES (?, ?, ?) AS new
+             ON DUPLICATE KEY UPDATE ticket_id = new.ticket_id, text = new.text',
         );
-        $stmt->bind_param('is', $articleId, $text);
+        $stmt->bind_param('iis', $articleId, $ticketId, $text);
         $stmt->execute();
         $stmt->close();
     }

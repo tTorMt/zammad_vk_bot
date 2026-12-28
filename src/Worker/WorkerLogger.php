@@ -9,6 +9,7 @@ use ZammadVkBot\Env;
 final class WorkerLogger
 {
     public const FILE = 'logs/in_worker.log';
+    public const OUT_FILE = 'logs/out_worker.log';
 
     public function __construct(private readonly ?string $file = null)
     {

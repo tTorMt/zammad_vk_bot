@@ -50,10 +50,14 @@ final class VkClient
             throw new VkApiException('messages.send: некорректный ответ VK');
         }
         if (isset($item['error'])) {
-            throw new VkApiException(
-                sprintf('messages.send: %s', $item['error']['description'] ?? 'unknown'),
-                (int) ($item['error']['code'] ?? 0),
-            );
+            // при отправке через peer_ids VK возвращает ошибку получателя в поле error (обычно строкой)
+            $error = $item['error'];
+            $description = is_array($error)
+                ? (string) ($error['description'] ?? $error['message'] ?? 'unknown')
+                : (string) $error;
+            $code = is_array($error) ? (int) ($error['code'] ?? 0) : 0;
+
+            throw new VkApiException(sprintf('messages.send: %s', $description !== '' ? $description : 'unknown'), $code);
         }
 
         return VkSentMessage::fromArray($item)->setRandomId($randomId);
@@ -143,8 +147,8 @@ final class VkClient
     }
 
     /**
-     * Низкоуровневый запрос к API. Временные сбои повторяются до MAX_RETRIES раз,
-     * ошибки VK, повтор которых не поможет, выбрасываются сразу.
+     * Низкоуровневый запрос к API. На запрос делается до MAX_RETRIES попыток
+     * при временных сбоях, ошибки VK, повтор которых не поможет, выбрасываются сразу.
      *
      * @param array<string, scalar> $params
      * @throws VkApiException

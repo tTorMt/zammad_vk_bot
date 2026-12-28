@@ -16,7 +16,7 @@ use ZammadVkBot\Vk\VkClient;
  */
 final class ZammadClient
 {
-    /** Сколько раз повторяем запрос после первой неудачной попытки. */
+    /** Сколько всего попыток делаем на один запрос к Zammad. */
     public const RETRIES = 3;
     public const TIMEOUT = 180;
     public const CONNECTION_TIMEOUT = 60;
@@ -94,6 +94,28 @@ final class ZammadClient
                 'type' => 'note',
                 'sender' => 'Customer',
                 'internal' => false,
+            ],
+        ]);
+
+        return $this->extractId($article, 'ticket_articles');
+    }
+
+    /**
+     * Внутренняя заметка от System: видна агентам, клиенту не уходит.
+     *
+     * @return int id статьи
+     * @throws ZammadException
+     */
+    public function createInternalNote(int $ticketId, string $body): int
+    {
+        $article = $this->send('POST', 'ticket_articles', [
+            'json' => [
+                'ticket_id' => $ticketId,
+                'body' => $body,
+                'content_type' => 'text/plain',
+                'type' => 'note',
+                'sender' => 'System',
+                'internal' => true,
             ],
         ]);
 
@@ -179,8 +201,9 @@ final class ZammadClient
     }
 
     /**
-     * Общая отправка запроса. Сетевые ошибки, 5xx, 408 и 429 повторяются до RETRIES раз
-     * с растущей паузой, остальные ошибки (4xx) повтор не лечит и выбрасываются сразу.
+     * Общая отправка запроса. На запрос делается до RETRIES (3) попыток при сетевых
+     * ошибках, 5xx, 408 и 429 с растущей паузой, остальные ошибки (4xx) повтор
+     * не лечит и выбрасываются сразу.
      *
      * @param array<string, mixed> $options опции Guzzle (json, query)
      * @return array<mixed> декодированный JSON ответа
@@ -197,9 +220,9 @@ final class ZammadClient
         $label = $method . ' ' . $path;
         $lastError = null;
 
-        for ($attempt = 0; $attempt <= self::RETRIES; $attempt++) {
-            if ($attempt > 0) {
-                usleep($this->retryDelayMs * 1000 * (2 ** ($attempt - 1)));
+        for ($attempt = 1; $attempt <= self::RETRIES; $attempt++) {
+            if ($attempt > 1) {
+                usleep($this->retryDelayMs * 1000 * (2 ** ($attempt - 2)));
             }
 
             try {
@@ -233,7 +256,7 @@ final class ZammadClient
         }
 
         throw new ZammadException(
-            sprintf('%s: не удалось выполнить запрос за %d попыток: %s', $label, self::RETRIES + 1, $lastError?->getMessage()),
+            sprintf('%s: не удалось выполнить запрос за %d попыток: %s', $label, self::RETRIES, $lastError?->getMessage()),
             $lastError?->getCode() ?? 0,
             $lastError,
         );
