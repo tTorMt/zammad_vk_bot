@@ -78,6 +78,19 @@ final class VkClient
     }
 
     /**
+     * Сообщение по его id (messages.getById); null, если VK его не вернул.
+     *
+     * @throws VkApiException
+     */
+    public function getMessageById(int $messageId): ?VkMessage
+    {
+        $result = $this->request('messages.getById', ['message_ids' => $messageId]);
+        $item = is_array($result) ? ($result['items'][0] ?? null) : null;
+
+        return is_array($item) ? VkMessage::fromArray($item) : null;
+    }
+
+    /**
      * Последние $count сообщений диалога в хронологическом порядке (от старых к новым).
      *
      * @return list<VkMessage>

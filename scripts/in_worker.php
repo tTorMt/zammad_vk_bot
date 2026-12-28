@@ -15,7 +15,9 @@ declare(strict_types=1);
 require __DIR__ . '/../vendor/autoload.php';
 
 use ZammadVkBot\Env;
+use ZammadVkBot\Http\FileDownloader;
 use ZammadVkBot\Vk\VkClient;
+use ZammadVkBot\Vk\VkMessageHandler;
 use ZammadVkBot\Worker\InWorker;
 use ZammadVkBot\Worker\WorkerLogger;
 use ZammadVkBot\Zammad\ZammadClient;
@@ -45,7 +47,8 @@ $zammad = new ZammadClient(
     $zammadConfig['ZAMMAD_GROUP'],
     $vk,
 );
-$worker = new InWorker($db, $vk, $zammad, $logger);
+$messageHandler = new VkMessageHandler($vk, $zammad, new FileDownloader(), $logger);
+$worker = new InWorker($db, $vk, $zammad, $messageHandler, $logger);
 
 if (function_exists('pcntl_async_signals')) {
     pcntl_async_signals(true);

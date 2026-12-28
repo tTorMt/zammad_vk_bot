@@ -59,7 +59,12 @@ final class VkWebhookHandler
             throw new \RuntimeException('В событии message_new отсутствует id сообщения');
         }
 
-        $this->saveMessage($messageId, (int) ($message['from_id'] ?? 0));
+        $json = json_encode($message, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+        if ($json === false) {
+            throw new \RuntimeException('Не удалось закодировать сообщение в JSON');
+        }
+
+        $this->saveMessage($messageId, (int) ($message['from_id'] ?? 0), $json);
     }
 
     /**
@@ -84,9 +89,9 @@ final class VkWebhookHandler
     }
 
     /**
-     * Если сообщения ещё нет в vk_message, сохраняет событие и сообщение одной транзакцией.
+     * Если сообщения ещё нет в vk_message, сохраняет событие и сообщение (JSON в vk_message.body) одной транзакцией.
      */
-    private function saveMessage(int $messageId, int $userId): void
+    private function saveMessage(int $messageId, int $userId, string $body): void
     {
         $this->db()->begin_transaction();
 
@@ -104,8 +109,8 @@ final class VkWebhookHandler
                 $event->execute();
                 $event->close();
 
-                $message = $this->db()->prepare('INSERT INTO vk_message (message_id, user_id) VALUES (?, ?)');
-                $message->bind_param('ii', $messageId, $userId);
+                $message = $this->db()->prepare('INSERT INTO vk_message (message_id, user_id, body) VALUES (?, ?, ?)');
+                $message->bind_param('iis', $messageId, $userId, $body);
                 $message->execute();
                 $message->close();
             }

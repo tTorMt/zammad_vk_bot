@@ -6,6 +6,8 @@ namespace ZammadVkBot\Worker;
 
 use mysqli;
 use ZammadVkBot\Vk\VkClient;
+use ZammadVkBot\Vk\VkMessageHandler;
+use ZammadVkBot\Vk\models\VkMessage;
 use ZammadVkBot\Zammad\ZammadClient;
 use ZammadVkBot\Zammad\ZammadException;
 
@@ -35,14 +37,13 @@ final class InWorker
 
     private const LAST_ERROR_LENGTH = 2000;
 
-    private const EMPTY_TEXT = '(сообщение без текста, с вложениями. пока не реализовано)';
-
     private bool $stopRequested = false;
 
     public function __construct(
         private readonly mysqli $db,
         private readonly VkClient $vk,
         private readonly ZammadClient $zammad,
+        private readonly VkMessageHandler $messageHandler,
         private readonly WorkerLogger $logger,
         private readonly int $retryDelaySeconds = 2,
     ) {
@@ -193,32 +194,21 @@ final class InWorker
             return 0;
         }
 
-        $articleIds = [];
-        foreach ($history as $message) {
-            $text = $message->getText();
-            $body = $text !== '' ? $text : self::EMPTY_TEXT;
-            // исходящие сообщения сообщества — внутренними заметками, чтобы не отправить их обратно в VK
-            $articleIds[$message->getId()] = $message->isOut()
-                ? $this->zammad->createInternalNote($ticketId, $body)
-                : $this->zammad->createArticle($ticketId, $body);
+        // статья и запись в vk_message делаются по одному сообщению: если что-то сорвётся, повтор пойдёт по ветке «тикет есть»
+        $lastId = 0;
+        foreach ($history as $i => $message) {
+            $this->sendMessage($ticketId, $userId, $message);
+            $lastId = $message->getId();
+            unset($history[$i], $message);
         }
 
-        $this->db->begin_transaction();
         // всё, что накопилось в vk_message до создания тикета и не попало в историю, в Zammad не пойдёт
         $this->db->execute_query(
             'UPDATE vk_message SET zammad_message_id = ? WHERE user_id = ? AND zammad_message_id IS NULL',
             [self::NOT_SENT, $userId],
         );
-        foreach ($history as $message) {
-            $this->db->execute_query(
-                'INSERT INTO vk_message (message_id, user_id, zammad_message_id, text) VALUES (?, ?, ?, ?) AS new
-                 ON DUPLICATE KEY UPDATE user_id = new.user_id, zammad_message_id = new.zammad_message_id, text = new.text',
-                [$message->getId(), $userId, $articleIds[$message->getId()], $message->getText()],
-            );
-        }
-        $this->db->commit();
 
-        return end($history)->getId();
+        return $lastId;
     }
 
     /**
@@ -231,29 +221,35 @@ final class InWorker
         $cursor = $this->lastSentMessageId($userId);
 
         $handledUpTo = $cursor;
-        foreach ($this->vk->getNewMessages($userId, $cursor) as $message) {
+        $newMessages = $this->vk->getNewMessages($userId, $cursor);
+        foreach ($newMessages as $i => $message) {
             $handledUpTo = max($handledUpTo, $message->getId());
-            if ($message->isOut()) {
-                continue;
+            if (!$message->isOut()) {
+                $this->db->execute_query(
+                    'INSERT INTO vk_message (message_id, user_id, body) VALUES (?, ?, ?) AS new
+                     ON DUPLICATE KEY UPDATE user_id = new.user_id, body = new.body',
+                    [$message->getId(), $userId, $message->toJson()],
+                );
             }
-            $this->db->execute_query(
-                'INSERT INTO vk_message (message_id, user_id, text) VALUES (?, ?, ?) AS new
-                 ON DUPLICATE KEY UPDATE user_id = new.user_id, text = new.text',
-                [$message->getId(), $userId, $message->getText()],
-            );
+            unset($newMessages[$i], $message);
         }
+        unset($newMessages);
 
         $pending = $this->db->execute_query(
-            'SELECT message_id, text FROM vk_message WHERE user_id = ? AND zammad_message_id IS NULL ORDER BY message_id ASC',
+            'SELECT message_id FROM vk_message WHERE user_id = ? AND zammad_message_id IS NULL ORDER BY message_id ASC',
             [$userId],
-        )->fetch_all(MYSQLI_ASSOC);
+        )->fetch_all(MYSQLI_NUM);
 
-        foreach ($pending as $row) {
-            $messageId = (int) $row['message_id'];
+        foreach ($pending as [$id]) {
+            $messageId = (int) $id;
             $handledUpTo = max($handledUpTo, $messageId);
 
-            if ($row['text'] === null) {
-                // событие есть, а VK это сообщение не вернул (например, удалено)
+            $row = $this->db->execute_query('SELECT body FROM vk_message WHERE message_id = ?', [$messageId])->fetch_assoc();
+            $message = VkMessage::fromJson($row['body'] ?? null);
+            unset($row);
+
+            if ($message === null) {
+                // событие есть, а VK это сообщение не вернул (например, удалено), либо body не разобрать
                 $this->db->execute_query(
                     'UPDATE vk_message SET zammad_message_id = ?, last_error = ? WHERE message_id = ?',
                     [self::NOT_SENT, 'Сообщение не найдено в истории VK', $messageId],
@@ -261,11 +257,37 @@ final class InWorker
                 continue;
             }
 
-            $articleId = $this->zammad->createArticle($ticketId, $row['text'] !== '' ? $row['text'] : self::EMPTY_TEXT);
-            $this->db->execute_query('UPDATE vk_message SET zammad_message_id = ? WHERE message_id = ?', [$articleId, $messageId]);
+            $this->sendMessage($ticketId, $userId, $message);
+            unset($message);
         }
 
         return $handledUpTo;
+    }
+
+    /**
+     * Передаёт сообщение в Zammad и сразу записывает связь в vk_message (в колбэке, сразу после создания статьи).
+     * Исходящие сообщения сообщества идут внутренними заметками, чтобы не отправить их обратно в VK.
+     */
+    private function sendMessage(int $ticketId, int $userId, VkMessage $message): void
+    {
+        $messageId = $message->getId();
+
+        // JSON с вложениями записывается до долгой загрузки файлов и не держится в памяти
+        $this->db->execute_query(
+            'INSERT INTO vk_message (message_id, user_id, body) VALUES (?, ?, ?) AS new
+             ON DUPLICATE KEY UPDATE user_id = new.user_id, body = new.body',
+            [$messageId, $userId, $message->toJson()],
+        );
+
+        $this->messageHandler->send(
+            $ticketId,
+            $message,
+            fn (int $articleId) => $this->db->execute_query(
+                'UPDATE vk_message SET zammad_message_id = ? WHERE message_id = ?',
+                [$articleId, $messageId],
+            ),
+            $message->isOut(),
+        );
     }
 
     /**

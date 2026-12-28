@@ -6,6 +6,7 @@ namespace ZammadVkBot\Zammad;
 
 use GuzzleHttp\Client;
 use GuzzleHttp\Exception\GuzzleException;
+use ZammadVkBot\Http\DownloadedFile;
 use ZammadVkBot\Vk\models\VkUser;
 use ZammadVkBot\Vk\VkApiException;
 use ZammadVkBot\Vk\VkClient;
@@ -81,45 +82,65 @@ final class ZammadClient
     /**
      * Статья типа Note от Customer, видимая агентам и клиенту (не internal).
      *
+     * @param string|null $formId id кэша загрузок (см. uploadAttachment): файлы из него станут вложениями статьи
      * @return int id статьи
      * @throws ZammadException
      */
-    public function createArticle(int $ticketId, string $body): int
+    public function createArticle(int $ticketId, string $body, string $contentType = 'text/plain', ?string $formId = null): int
     {
-        $article = $this->send('POST', 'ticket_articles', [
-            'json' => [
-                'ticket_id' => $ticketId,
-                'body' => $body,
-                'content_type' => 'text/plain',
-                'type' => 'note',
-                'sender' => 'Customer',
-                'internal' => false,
-            ],
-        ]);
-
-        return $this->extractId($article, 'ticket_articles');
+        return $this->postArticle($ticketId, $body, $contentType, 'Customer', false, $formId);
     }
 
     /**
      * Внутренняя заметка от System: видна агентам, клиенту не уходит.
      *
+     * @param string|null $formId id кэша загрузок (см. uploadAttachment)
      * @return int id статьи
      * @throws ZammadException
      */
-    public function createInternalNote(int $ticketId, string $body): int
+    public function createInternalNote(int $ticketId, string $body, string $contentType = 'text/plain', ?string $formId = null): int
     {
-        $article = $this->send('POST', 'ticket_articles', [
-            'json' => [
-                'ticket_id' => $ticketId,
-                'body' => $body,
-                'content_type' => 'text/plain',
-                'type' => 'note',
-                'sender' => 'System',
-                'internal' => true,
-            ],
-        ]);
+        return $this->postArticle($ticketId, $body, $contentType, 'System', true, $formId);
+    }
 
-        return $this->extractId($article, 'ticket_articles');
+    /**
+     * Загружает файл с диска в кэш загрузок Zammad (POST upload_caches/{formId}, multipart).
+     * Файл читается потоком, в память целиком не попадает. Токен Zammad уходит только в Zammad.
+     *
+     * @throws ZammadException
+     */
+    public function uploadAttachment(string $formId, DownloadedFile $file): void
+    {
+        $this->send('POST', 'upload_caches/' . rawurlencode($formId), ['upload' => $file]);
+    }
+
+    /**
+     * Удаляет кэш загрузок, если статья так и не была создана.
+     */
+    public function deleteUploadCache(string $formId): void
+    {
+        try {
+            $this->send('DELETE', 'upload_caches/' . rawurlencode($formId));
+        } catch (ZammadException) {
+            // кэш очистит сам Zammad
+        }
+    }
+
+    private function postArticle(int $ticketId, string $body, string $contentType, string $sender, bool $internal, ?string $formId): int
+    {
+        $json = [
+            'ticket_id' => $ticketId,
+            'body' => $body,
+            'content_type' => $contentType,
+            'type' => 'note',
+            'sender' => $sender,
+            'internal' => $internal,
+        ];
+        if ($formId !== null) {
+            $json['form_id'] = $formId;
+        }
+
+        return $this->extractId($this->send('POST', 'ticket_articles', ['json' => $json]), 'ticket_articles');
     }
 
     public static function login(int $vkUserId): string
@@ -205,7 +226,7 @@ final class ZammadClient
      * ошибках, 5xx, 408 и 429 с растущей паузой, остальные ошибки (4xx) повтор
      * не лечит и выбрасываются сразу.
      *
-     * @param array<string, mixed> $options опции Guzzle (json, query)
+     * @param array<string, mixed> $options опции Guzzle (json, query) и upload (DownloadedFile для multipart-загрузки)
      * @return array<mixed> декодированный JSON ответа
      * @throws ZammadException
      */
@@ -226,7 +247,7 @@ final class ZammadClient
             }
 
             try {
-                $response = $this->http->request($method, $path, $options);
+                $response = $this->http->request($method, $path, $this->requestOptions($options));
             } catch (GuzzleException $e) {
                 $lastError = new ZammadException($label . ': ' . $e->getMessage(), 0, $e);
                 continue;
@@ -260,5 +281,34 @@ final class ZammadClient
             $lastError?->getCode() ?? 0,
             $lastError,
         );
+    }
+
+    /**
+     * Для загрузки файла на каждую попытку открывается новый поток: Guzzle закрывает его после запроса.
+     *
+     * @param array<string, mixed> $options
+     * @return array<string, mixed>
+     * @throws ZammadException
+     */
+    private function requestOptions(array $options): array
+    {
+        $file = $options['upload'] ?? null;
+        unset($options['upload']);
+        if (!$file instanceof DownloadedFile) {
+            return $options;
+        }
+
+        $handle = @fopen($file->path, 'rb');
+        if ($handle === false) {
+            throw new ZammadException('Не удалось открыть файл для загрузки в Zammad: ' . $file->filename);
+        }
+        $options['multipart'] = [[
+            'name' => 'File',
+            'contents' => $handle,
+            'filename' => $file->filename,
+            'headers' => ['Content-Type' => $file->mimeType],
+        ]];
+
+        return $options;
     }
 }

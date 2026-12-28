@@ -16,7 +16,7 @@ CREATE TABLE IF NOT EXISTS vk_message (
     message_id BIGINT UNSIGNED NOT NULL,
     user_id BIGINT UNSIGNED NOT NULL DEFAULT 0,
     zammad_message_id BIGINT NULL,
-    text TEXT NULL,
+    body MEDIUMTEXT NULL,
     retries_count INT UNSIGNED NOT NULL DEFAULT 0,
     last_error TEXT NULL,
     PRIMARY KEY (message_id),

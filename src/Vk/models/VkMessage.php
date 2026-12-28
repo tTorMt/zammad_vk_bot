@@ -14,6 +14,9 @@ final class VkMessage
     private string $text = '';
     private bool $out = false;
 
+    /** @var array<string, mixed> сообщение VK как пришло из API (attachments, fwd_messages, reply_message, geo и т. д.) */
+    private array $data = [];
+
     /**
      * @param array<string, mixed> $data сообщение из messages.getHistory или object.message события message_new
      */
@@ -26,7 +29,21 @@ final class VkMessage
             ->setFromId((int) ($data['from_id'] ?? 0))
             ->setDate((int) ($data['date'] ?? 0))
             ->setText((string) ($data['text'] ?? ''))
-            ->setOut((bool) ($data['out'] ?? false));
+            ->setOut((bool) ($data['out'] ?? false))
+            ->setData($data);
+    }
+
+    /**
+     * @param string|null $json сообщение VK в JSON (vk_message.body)
+     */
+    public static function fromJson(?string $json): ?self
+    {
+        if ($json === null || $json === '') {
+            return null;
+        }
+        $data = json_decode($json, true);
+
+        return is_array($data) && isset($data['id']) ? self::fromArray($data) : null;
     }
 
     public function getId(): int
@@ -114,18 +131,44 @@ final class VkMessage
     }
 
     /**
+     * @param array<string, mixed> $data
+     */
+    public function setData(array $data): self
+    {
+        $this->data = $data;
+
+        return $this;
+    }
+
+    /**
+     * Освобождает память, занятую вложениями и пересланными сообщениями.
+     */
+    public function clearAttachments(): self
+    {
+        unset($this->data['attachments'], $this->data['fwd_messages'], $this->data['reply_message']);
+
+        return $this;
+    }
+
+    public function toJson(): string
+    {
+        return json_encode($this->toArray(), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE) ?: '{}';
+    }
+
+    /**
      * @return array<string, mixed>
      */
     public function toArray(): array
     {
         return [
+            ...$this->data,
             'id' => $this->id,
             'conversation_message_id' => $this->conversationMessageId,
             'peer_id' => $this->peerId,
             'from_id' => $this->fromId,
             'date' => $this->date,
             'text' => $this->text,
-            'out' => $this->out,
+            'out' => $this->out ? 1 : 0,
         ];
     }
 }
