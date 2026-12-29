@@ -1,52 +1,102 @@
 # zammad_vk_bot
 
-Мост между сообщениями VK-группы и Zammad: сообщение клиента в VK превращается в тикет Zammad, ответ агента из Zammad уходит клиенту в VK.
+Двусторонний мост между сообщениями сообщества VK и Zammad:
 
-Стек: PHP 8.3, MySQL 8 (расширение `mysqli`), Guzzle 7, `vlucas/phpdotenv`. Всё работает в Docker, на хосте нужны только Docker и Docker Compose.
+- входящие сообщения VK создают тикет Zammad от пользователя `{vk_user_id}@vk.local` (при создании тикета в Zammad также передаются последние сообщения диалога) и добавляются в него статьями; поддерживаются вложения, стикеры, голосовые, пересланные и ответные сообщения;
+- публичные ответы агентов Zammad (статьи `sender=Agent`, `internal=false`) отправляются пользователю в VK вместе с вложениями.
 
-Сейчас готовы инфраструктура и клиент VK.
+Стек: PHP 8.3 (php-fpm + nginx), MySQL 8, Guzzle 7. Всё запускается в Docker Compose.
 
-## Быстрый запуск
+## Состав
 
-```bash
-cp .env.example .env                       # заполнить пароли, ключи и VK_*
-docker compose run --rm composer install
-docker compose up -d --build
-docker compose run --rm cli scripts/init.php  # схема БД из sql/schema.sql
-```
+| Сервис | Назначение |
+| --- | --- |
+| `nginx`, `fpm` | принимают вебхуки `/webhook/vk` (VK Callback API) и `/webhook/zammad` (Zammad) |
+| `mysql` | очередь событий и сообщений (`vk_event`, `vk_message`, `zammad_message`, `customers`) |
+| `in_worker` | VK → Zammad: разбирает `vk_event` и создаёт статьи в Zammad |
+| `out_worker` | Zammad → VK: отправляет новые статьи агентов в VK |
 
-Проверка: `docker compose ps`. Приложение слушает порт `8181`. VK принимает только HTTPS, поэтому нужен публичный домен или туннель, который проксирует на `nginx:8181`.
+## Требования
 
-## Регистрация VK Callback API
+- Docker и Docker Compose v2;
+- публичный HTTPS-адрес для Callback API VK (VK принимает вебхуки только по HTTPS на порту 443).
 
-Нужны `VK_GROUP_ID`, `VK_ACCESS_TOKEN`, `VK_CALLBACK_SECRET`, `VK_CONFIRMATION_CODE`, `VK_CALLBACK_URL`.
+## Разворачивание
 
-```bash
-docker compose run --rm cli scripts/vk_webhook.php --dry-run   # только проверки
-docker compose run --rm cli scripts/vk_webhook.php             # регистрация
-```
+1. Подготовьте конфигурацию:
 
-## Входящий воркер (VK -> Zammad)
+   ```bash
+   cp .env.example .env
+   ```
 
-Берёт необработанные события из `vk_event` и передаёт сообщения в Zammad (клиент Zammad пока мокап). Ошибки пишутся в `logs/in_worker.log`.
+   Заполните `.env` (файл не попадает в git):
 
-```bash
-docker compose run --rm cli scripts/in_worker.php          # один проход
-docker compose run --rm cli scripts/in_worker.php --loop   # постоянная работа
-```
+   | Переменные | Назначение |
+   | --- | --- |
+   | `MYSQL_ROOT_PASSWORD`, `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` | доступ к MySQL; для контейнеров `DB_HOST=mysql` |
+   | `VK_GROUP_ID` | ID сообщества VK |
+   | `VK_ACCESS_TOKEN` | токен сообщества VK с доступом к сообщениям (а также к фото/документам для вложений) |
+   | `VK_CALLBACK_SECRET` | секрет из настроек Callback API VK |
+   | `VK_CONFIRMATION_CODE` | строка подтверждения из настроек Callback API VK |
+   | `VK_API_VERSION` | версия API VK, по умолчанию `5.199` |
+   | `ZAMMAD_URL` | адрес Zammad, например `https://zammad.mydomin.com` |
+   | `ZAMMAD_API_TOKEN` | API-токен агента Zammad |
+   | `ZAMMAD_GROUP` | группа Zammad, в которой создаются тикеты (например, `social`) |
+   | `ZAMMAD_WEBHOOK_SECRET` | Signature Token вебхука Zammad |
+   | `BOT_ZAMMAD_TOKEN` | Bearer Token вебхука Zammad |
 
-Ошибочные события получают `vk_event.processed = 2` (подробности в `retries_count` и `last_error`). При SIGTERM воркер дообрабатывает текущее событие и завершается. Описание и известные проблемы: `INSTRUCTIONS.md`, раздел 7.6.
+2. Выполните первичную настройку (собирает образ, ставит зависимости Composer, запускает MySQL и применяет `sql/schema.sql`):
 
-Для существующей БД один раз примените по порядку `sql/migrations/001_vk_message_worker.sql` и `sql/migrations/002_vk_event_errors.sql`.
+   ```bash
+   ./setup.sh
+   ```
 
-## Логи
+3. Поднимите все сервисы:
 
-Пишутся в директорию `logs/`:
+   ```bash
+   docker compose up -d
+   docker compose ps
+   ```
 
-```bash
-tail -f logs/vk_webhook.log
-```
+   `nginx` публикуется на хосте на порту `8181`; из Docker-сетей он доступен как `http://vk-bot-nginx:80`.
 
-Там же лежат снимки данных пользователей `logs/vk_user_<id>.json`.
+4. Настройте внешний HTTPS-доступ: reverse proxy или туннель должен проксировать публичный домен на `vk-bot-nginx:80` (или `127.0.0.1:8181`). Для VK вебхук должен быть доступен по `https://<домен>/webhook/vk`.
 
-Остановка: `docker compose down` (данные MySQL сохраняются в volume `mysql_data`).
+## Настройка Zammad
+
+1. Создайте группу для тикетов из VK (её имя укажите в `ZAMMAD_GROUP`) и пользователя-агента бота с доступом к этой группе.
+2. Создайте для этого агента API-токен с правом `ticket.agent` (Настройки → Система → Токены API) и укажите его в `ZAMMAD_API_TOKEN`.
+3. Создайте вебхук (Администрирование → Вебхуки):
+   - Endpoint: адрес бота, например `https://vk-bot.mydomain.com/webhook/zammad`;
+   - Signature Token: значение `ZAMMAD_WEBHOOK_SECRET`;
+   - Bearer Token: значение `BOT_ZAMMAD_TOKEN`;
+   - метод `POST`, SSL-проверку можно отключить для внутреннего HTTP-адреса.
+4. Создайте триггер (Администрирование → Триггеры), который вызывает этот вебхук:
+   - событие: создание статьи (`article.action = create`);
+   - условия: `article.type_id = Note`, `article.sender_id = Agent`, `article.internal = false`, `ticket.group_id` — группа бота;
+   - действие: `Webhook` → созданный вебхук.
+
+   Бот дополнительно проверяет подпись `X-Hub-Signature` и заголовок `Authorization: Bearer ...`, а статьи не от агента или внутренние заметки игнорирует.
+
+## Настройка VK
+
+1. В сообществе VK включите сообщения сообщества и создайте токен доступа сообщества (Управление → Настройки → Работа с API → Ключи доступа) с правами на сообщения, фото и документы. Заполните `VK_GROUP_ID` и `VK_ACCESS_TOKEN`.
+2. В разделе «Callback API» укажите:
+   - URL: `https://<публичный домен>/webhook/vk`;
+   - строку подтверждения — значение `VK_CONFIRMATION_CODE`;
+   - секрет — значение `VK_CALLBACK_SECRET`.
+3. Подтвердите адрес (VK отправит запрос `confirmation`, бот вернёт строку подтверждения) и включите событие «Новое сообщение» (`message_new`).
+
+## Проверка работы
+
+- Напишите сообщение в сообщество VK — в Zammad должен появиться тикет от пользователя `{id}@vk.local` со статьёй из сообщения.
+- Ответьте агентом в тикете Zammad (публичная статья, не внутренняя заметка) — ответ придёт пользователю в VK.
+- Логи пишутся в `logs/`:
+
+  ```bash
+  tail -f logs/vk_webhook.log logs/zammad_webhook.log logs/in_worker.log logs/out_worker.log
+  ```
+
+  Ошибки вебхуков и воркеров — в файлах `*_error.log` и `*.log` в той же директории.
+
+Остановка: `docker compose down` (данные MySQL сохраняются в volume `mysql_data`; для удаления данных используйте `docker compose down -v`).
