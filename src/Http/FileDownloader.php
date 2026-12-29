@@ -13,9 +13,10 @@ use Psr\Http\Message\ResponseInterface;
 /**
  * Скачивание файлов по URL во временные файлы.
  *
- * Клиент Guzzle не знает ни о каких токенах и не получает заголовок Authorization:
- * токен VK к скачиванию не подмешивается. Тело ответа пишется на диск (sink), размер
- * проверяется по Content-Length до начала загрузки и по ходу скачивания (в обёртке sink).
+ * Клиент Guzzle не знает ни о каких токенах: токен VK к скачиванию не подмешивается.
+ * Для защищённых файлов Zammad вызывающий код может передать заголовки явно.
+ * Тело ответа пишется на диск (sink), размер проверяется по Content-Length до начала
+ * загрузки и по ходу скачивания (в обёртке sink).
  */
 final class FileDownloader
 {
@@ -34,8 +35,10 @@ final class FileDownloader
 
     /**
      * Проверяет доступность файла по ссылке запросом HEAD (редиректы отслеживаются).
+     *
+     * @param array<string, string> $headers дополнительные заголовки (например, авторизация Zammad)
      */
-    public function isAvailable(string $url): bool
+    public function isAvailable(string $url, array $headers = []): bool
     {
         $scheme = strtolower((string) parse_url($url, PHP_URL_SCHEME));
         if ($scheme !== 'http' && $scheme !== 'https') {
@@ -43,7 +46,7 @@ final class FileDownloader
         }
 
         try {
-            $response = $this->http->request('HEAD', $url, $this->baseOptions() + ['http_errors' => false]);
+            $response = $this->http->request('HEAD', $url, $this->baseOptions($headers) + ['http_errors' => false]);
         } catch (GuzzleException) {
             return false;
         }
@@ -61,7 +64,7 @@ final class FileDownloader
             $response = $this->http->request('GET', $url, $this->baseOptions() + [
                 'http_errors' => false,
                 'stream' => true,
-                'headers' => ['Range' => 'bytes=0-0'],
+                'headers' => $headers + ['Range' => 'bytes=0-0'],
             ]);
             $status = $response->getStatusCode();
             $response->getBody()->close();
@@ -74,11 +77,13 @@ final class FileDownloader
 
     /**
      * Размер файла по Content-Length ответа на HEAD; null, если сервер его не сообщил.
+     *
+     * @param array<string, string> $headers дополнительные заголовки
      */
-    public function probeSize(string $url): ?int
+    public function probeSize(string $url, array $headers = []): ?int
     {
         try {
-            $response = $this->http->request('HEAD', $url, $this->baseOptions() + ['http_errors' => false]);
+            $response = $this->http->request('HEAD', $url, $this->baseOptions($headers) + ['http_errors' => false]);
         } catch (GuzzleException) {
             return null;
         }
@@ -92,9 +97,10 @@ final class FileDownloader
 
     /**
      * @param int $maxBytes максимальный размер файла в байтах
+     * @param array<string, string> $headers дополнительные заголовки (например, авторизация Zammad)
      * @throws FileDownloadException если не удалось скачать или файл больше $maxBytes; временный файл при этом удаляется
      */
-    public function download(string $url, int $maxBytes, string $filename, ?string $mimeHint = null): DownloadedFile
+    public function download(string $url, int $maxBytes, string $filename, ?string $mimeHint = null, array $headers = []): DownloadedFile
     {
         $scheme = strtolower((string) parse_url($url, PHP_URL_SCHEME));
         if ($scheme !== 'http' && $scheme !== 'https') {
@@ -122,7 +128,7 @@ final class FileDownloader
                 },
             ]);
 
-            $response = $this->http->request('GET', $url, $this->baseOptions() + [
+            $response = $this->http->request('GET', $url, $this->baseOptions($headers) + [
                 'sink' => $sink,
                 'http_errors' => false,
                 'on_headers' => static function (ResponseInterface $response) use ($handle, &$written, $maxBytes): void {
@@ -162,16 +168,22 @@ final class FileDownloader
     }
 
     /**
+     * @param array<string, string> $headers
      * @return array<string, mixed>
      */
-    private function baseOptions(): array
+    private function baseOptions(array $headers = []): array
     {
-        return [
+        $options = [
             'connect_timeout' => self::CONNECT_TIMEOUT,
             'timeout' => self::TIMEOUT,
             'decode_content' => false,
             'allow_redirects' => ['max' => self::MAX_REDIRECTS, 'protocols' => ['http', 'https']],
         ];
+        if ($headers !== []) {
+            $options['headers'] = $headers;
+        }
+
+        return $options;
     }
 
     private static function contentLength(ResponseInterface $response): ?int

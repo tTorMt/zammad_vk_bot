@@ -35,7 +35,7 @@ final class ZammadClient
      * @param int $retryDelayMs пауза перед первым повтором, дальше удваивается
      */
     public function __construct(
-        string $baseUrl,
+        private readonly string $baseUrl,
         private readonly string $apiToken,
         private readonly string $group,
         private readonly VkClient $vk,
@@ -141,6 +141,44 @@ final class ZammadClient
         }
 
         return $this->extractId($this->send('POST', 'ticket_articles', ['json' => $json]), 'ticket_articles');
+    }
+
+    /**
+     * Статья по её id (GET ticket_articles/{id}) вместе с вложениями.
+     *
+     * @return array<string, mixed>
+     * @throws ZammadException
+     */
+    public function getArticleById(int $articleId): array
+    {
+        return $this->send('GET', 'ticket_articles/' . $articleId);
+    }
+
+    /**
+     * Ссылка на скачивание вложения статьи по данным Zammad.
+     */
+    public function attachmentUrl(int $ticketId, int $articleId, int $attachmentId): string
+    {
+        return sprintf(
+            '%s/api/v1/ticket_attachment/%d/%d/%d',
+            rtrim($this->baseUrl, '/'),
+            $ticketId,
+            $articleId,
+            $attachmentId,
+        );
+    }
+
+    /**
+     * Заголовки для скачивания вложений Zammad (токен уходит только в Zammad).
+     *
+     * @return array<string, string>
+     */
+    public function attachmentHeaders(): array
+    {
+        return [
+            'Authorization' => 'Token token=' . $this->apiToken,
+            'Accept' => '*/*',
+        ];
     }
 
     public static function login(int $vkUserId): string

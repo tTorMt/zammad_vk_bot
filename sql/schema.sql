@@ -27,9 +27,10 @@ CREATE TABLE IF NOT EXISTS vk_message (
 CREATE TABLE IF NOT EXISTS zammad_message (
     zammad_message_id BIGINT UNSIGNED NOT NULL,
     ticket_id BIGINT UNSIGNED NOT NULL,
-    vk_message_id BIGINT UNSIGNED NULL,
+    vk_message_id BIGINT NULL,
     random_id INT NULL,
-    text TEXT NOT NULL,
+    body MEDIUMTEXT NOT NULL,
+    content_type ENUM('html', 'plain') NOT NULL DEFAULT 'plain',
     retries_count INT UNSIGNED NOT NULL DEFAULT 0,
     last_error TEXT NULL,
     PRIMARY KEY (zammad_message_id),
