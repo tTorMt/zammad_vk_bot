@@ -1,5 +1,5 @@
 -- Схема БД zammad_vk_bot (MySQL 8, InnoDB, utf8mb4).
--- Применяется скриптом scripts/init.php, повторный запуск безопасен.
+-- Применяется скриптом setup.sh, повторный запуск безопасен.
 
 CREATE TABLE IF NOT EXISTS vk_event (
     message_id BIGINT UNSIGNED NOT NULL,

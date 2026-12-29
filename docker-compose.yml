@@ -1,23 +1,35 @@
 name: zammad_vk_bot
 
-x-php: &php
-  build:
-    context: ./docker/php
-    dockerfile: Dockerfile
-    args:
-      HOST_UID: ${HOST_UID:-1000}
-      HOST_GID: ${HOST_GID:-1000}
+x-php-build: &php-build
+  context: ./docker/php
+  dockerfile: Dockerfile
+  args:
+    HOST_UID: ${HOST_UID:-1000}
+    HOST_GID: ${HOST_GID:-1000}
+
+x-worker: &worker
+  build: *php-build
   image: zammad_vk_bot-php:latest
+  restart: unless-stopped
+  init: true
+  user: www-data
+  stop_grace_period: 300s
   env_file: .env
   working_dir: /var/www/html
+  depends_on:
+    mysql:
+      condition: service_healthy
   volumes:
     - .:/var/www/html
     - ./docker/php/php.ini:/usr/local/etc/php/conf.d/zz-custom.ini:ro
 
 services:
-  php-fpm:
-    <<: *php
+  fpm:
+    build: *php-build
+    image: zammad_vk_bot-php:latest
     restart: unless-stopped
+    env_file: .env
+    working_dir: /var/www/html
     depends_on:
       mysql:
         condition: service_healthy
@@ -26,11 +38,19 @@ services:
       - ./docker/php/php.ini:/usr/local/etc/php/conf.d/zz-custom.ini:ro
       - ./docker/php/www.conf:/usr/local/etc/php-fpm.d/www.conf:ro
 
+  in_worker:
+    <<: *worker
+    command: ["php", "-d", "max_execution_time=0", "scripts/in_worker.php", "--loop"]
+
+  out_worker:
+    <<: *worker
+    command: ["php", "-d", "max_execution_time=0", "scripts/out_worker.php", "--loop"]
+
   nginx:
     image: nginx:1.27-alpine
     restart: unless-stopped
     depends_on:
-      - php-fpm
+      - fpm
     ports:
       - "8181:80"
     volumes:
@@ -54,38 +74,6 @@ services:
       timeout: 5s
       retries: 20
       start_period: 30s
-
-  # Воркер очереди для разработки. На проде его заменяет systemd (systemd/).
-  # Запуск: docker compose --profile queue up -d queue (скрипт scripts/worker.php появится вместе с очередью)
-  queue:
-    <<: *php
-    profiles: ["queue"]
-    restart: unless-stopped
-    user: www-data
-    stop_signal: SIGTERM
-    stop_grace_period: 300s
-    depends_on:
-      mysql:
-        condition: service_healthy
-    command: ["php", "scripts/worker.php"]
-
-  # Composer внутри контейнера: docker compose run --rm composer install
-  composer:
-    <<: *php
-    profiles: ["tools"]
-    user: www-data
-    entrypoint: ["composer"]
-
-  # PHP CLI внутри контейнера: docker compose run --rm cli scripts/vk_webhook.php
-  cli:
-    <<: *php
-    profiles: ["tools"]
-    user: www-data
-    stop_signal: SIGTERM
-    entrypoint: ["php"]
-    depends_on:
-      mysql:
-        condition: service_healthy
 
 volumes:
   mysql_data:
