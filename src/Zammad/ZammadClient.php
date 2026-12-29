@@ -144,6 +144,50 @@ final class ZammadClient
     }
 
     /**
+     * Переводит тикет в открытый статус и проверяет применённый статус по его id.
+     *
+     * @throws ZammadException если не удалось получить статусы, изменить тикет
+     *                         или итоговый статус не совпал с открытым
+     */
+    public function changeTicketStateToOpen(int $ticketId): void
+    {
+        $openStateId = $this->findOpenStateId($this->send('GET', 'ticket_states'));
+
+        $ticket = $this->send('PUT', 'tickets/' . $ticketId, [
+            'json' => ['state_id' => $openStateId],
+        ]);
+        $actualStateId = (int) ($ticket['state_id'] ?? 0);
+        if ($actualStateId !== $openStateId) {
+            throw new ZammadException(sprintf(
+                'PUT tickets/%d: ожидался статус open (id %d), получен id %d',
+                $ticketId,
+                $openStateId,
+                $actualStateId,
+            ));
+        }
+    }
+
+    /**
+     * @param array<mixed> $states ответ GET ticket_states
+     * @throws ZammadException если в списке нет статуса open
+     */
+    private function findOpenStateId(array $states): int
+    {
+        foreach ($states as $state) {
+            if (!is_array($state) || strcasecmp(trim((string) ($state['name'] ?? '')), 'open') !== 0) {
+                continue;
+            }
+
+            $id = (int) ($state['id'] ?? 0);
+            if ($id > 0) {
+                return $id;
+            }
+        }
+
+        throw new ZammadException('ticket_states: не найден статус open');
+    }
+
+    /**
      * Статья по её id (GET ticket_articles/{id}) вместе с вложениями.
      *
      * @return array<string, mixed>

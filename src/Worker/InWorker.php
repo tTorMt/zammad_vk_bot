@@ -295,6 +295,17 @@ final class InWorker
             ),
             $message->isOut(),
         );
+
+        if (!$message->isOut()) {
+            try {
+                $this->zammad->changeTicketStateToOpen($ticketId);
+            } catch (\Throwable $e) {
+                $this->logger->exception($e, 'Не удалось сменить статус тикета Zammad на открытый', [
+                    'ticket_id' => $ticketId,
+                    'vk_message_id' => $messageId,
+                ]);
+            }
+        }
     }
 
     /**
