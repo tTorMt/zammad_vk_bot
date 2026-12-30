@@ -25,6 +25,9 @@ final class ZammadClient
     /** Домен логина клиента: {vk_user_id}@vk.local */
     public const LOGIN_DOMAIN = 'vk.local';
 
+    /** Поле title, которое нужно передавать при смене статуса тикета (без него Zammad возвращает ошибку). */
+    private const STATE_CHANGE_TITLE = 'vk_request';
+
     private const ERROR_BODY_LENGTH = 500;
 
     private Client $http;
@@ -33,6 +36,8 @@ final class ZammadClient
      * @param string $baseUrl адрес Zammad без /api/v1, например https://zammad.example.com
      * @param string $group группа Zammad, в которой создаются тикеты
      * @param int $retryDelayMs пауза перед первым повтором, дальше удваивается
+     * @param string $openedState имя статуса для тикетов с новыми сообщениями из VK (ZAMMAD_OPENED_STATE)
+     * @param string $closedState имя статуса для тикетов после отправки ответа в VK (ZAMMAD_CLOSED_STATE)
      */
     public function __construct(
         private readonly string $baseUrl,
@@ -41,6 +46,8 @@ final class ZammadClient
         private readonly VkClient $vk,
         ?Client $http = null,
         private readonly int $retryDelayMs = 1000,
+        private readonly string $openedState = 'vk_opened',
+        private readonly string $closedState = 'vk_closed',
     ) {
         $this->http = $http ?? new Client(['base_uri' => rtrim($baseUrl, '/') . '/api/v1/']);
     }
@@ -144,24 +151,46 @@ final class ZammadClient
     }
 
     /**
-     * Переводит тикет в открытый статус и проверяет применённый статус по его id.
+     * Переводит тикет в статус ZAMMAD_OPENED_STATE.
+     *
+     * @throws ZammadException
+     */
+    public function setTicketStateOpened(int $ticketId): void
+    {
+        $this->setTicketState($ticketId, $this->openedState);
+    }
+
+    /**
+     * Переводит тикет в статус ZAMMAD_CLOSED_STATE.
+     *
+     * @throws ZammadException
+     */
+    public function setTicketStateClosed(int $ticketId): void
+    {
+        $this->setTicketState($ticketId, $this->closedState);
+    }
+
+    /**
+     * Находит id статуса по имени в GET ticket_states, устанавливает его тикету
+     * и проверяет применённый статус по id.
      *
      * @throws ZammadException если не удалось получить статусы, изменить тикет
-     *                         или итоговый статус не совпал с открытым
+     *                         или итоговый статус не совпал с ожидаемым
      */
-    public function changeTicketStateToOpen(int $ticketId): void
+    private function setTicketState(int $ticketId, string $stateName): void
     {
-        $openStateId = $this->findOpenStateId($this->send('GET', 'ticket_states'));
+        $stateId = $this->findStateId($this->send('GET', 'ticket_states'), $stateName);
 
         $ticket = $this->send('PUT', 'tickets/' . $ticketId, [
-            'json' => ['state_id' => $openStateId],
+            'json' => ['state_id' => $stateId, 'title' => self::STATE_CHANGE_TITLE],
         ]);
         $actualStateId = (int) ($ticket['state_id'] ?? 0);
-        if ($actualStateId !== $openStateId) {
+        if ($actualStateId !== $stateId) {
             throw new ZammadException(sprintf(
-                'PUT tickets/%d: ожидался статус open (id %d), получен id %d',
+                'PUT tickets/%d: ожидался статус %s (id %d), получен id %d',
                 $ticketId,
-                $openStateId,
+                $stateName,
+                $stateId,
                 $actualStateId,
             ));
         }
@@ -169,12 +198,12 @@ final class ZammadClient
 
     /**
      * @param array<mixed> $states ответ GET ticket_states
-     * @throws ZammadException если в списке нет статуса open
+     * @throws ZammadException если в списке нет статуса с таким именем
      */
-    private function findOpenStateId(array $states): int
+    private function findStateId(array $states, string $stateName): int
     {
         foreach ($states as $state) {
-            if (!is_array($state) || strcasecmp(trim((string) ($state['name'] ?? '')), 'open') !== 0) {
+            if (!is_array($state) || strcasecmp(trim((string) ($state['name'] ?? '')), $stateName) !== 0) {
                 continue;
             }
 
@@ -184,7 +213,7 @@ final class ZammadClient
             }
         }
 
-        throw new ZammadException('ticket_states: не найден статус open');
+        throw new ZammadException('ticket_states: не найден статус ' . $stateName);
     }
 
     /**

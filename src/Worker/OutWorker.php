@@ -293,6 +293,7 @@ final class OutWorker
                 [$sent->getMessageId(), $sent->getRandomId(), $messageId],
             );
             $this->leaveInternalNote($ticketId, sprintf(self::NOTE_DELIVERED, $messageId), $messageId);
+            $this->setClosedState($ticketId, $messageId);
 
             return true;
         } finally {
@@ -520,6 +521,21 @@ final class OutWorker
             $this->logger->exception($e, 'Не удалось оставить внутреннюю заметку в Zammad', $context);
 
             return 'Не удалось оставить внутреннюю заметку в Zammad: ' . $this->formatError($e);
+        }
+    }
+
+    /**
+     * Ошибка смены статуса только логируется.
+     */
+    private function setClosedState(int $ticketId, int $zammadMessageId): void
+    {
+        try {
+            $this->zammad->setTicketStateClosed($ticketId);
+        } catch (\Throwable $e) {
+            $this->logger->exception($e, 'Не удалось установить статус тикета Zammad ZAMMAD_CLOSED_STATE', [
+                'ticket_id' => $ticketId,
+                'zammad_message_id' => $zammadMessageId,
+            ]);
         }
     }
 

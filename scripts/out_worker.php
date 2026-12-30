@@ -44,6 +44,8 @@ $zammad = new ZammadClient(
     $zammadConfig['ZAMMAD_API_TOKEN'],
     $zammadConfig['ZAMMAD_GROUP'],
     $vk,
+    openedState: Env::get('ZAMMAD_OPENED_STATE', 'vk_opened') ?? 'vk_opened',
+    closedState: Env::get('ZAMMAD_CLOSED_STATE', 'vk_closed') ?? 'vk_closed',
 );
 $worker = new OutWorker($db, $vk, $zammad, $logger);
 

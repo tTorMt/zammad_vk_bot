@@ -42,6 +42,8 @@
    | `ZAMMAD_URL` | адрес Zammad, например `https://zammad.mydomin.com` |
    | `ZAMMAD_API_TOKEN` | API-токен агента Zammad |
    | `ZAMMAD_GROUP` | группа Zammad, в которой создаются тикеты (например, `social`) |
+   | `ZAMMAD_OPENED_STATE` | имя статуса Zammad, который ставится тикету при создании и новых сообщениях из VK (по умолчанию `vk_opened`) |
+   | `ZAMMAD_CLOSED_STATE` | имя статуса Zammad, который ставится тикету после успешной отправки ответа в VK (по умолчанию `vk_closed`) |
    | `ZAMMAD_WEBHOOK_SECRET` | Signature Token вебхука Zammad |
    | `BOT_ZAMMAD_TOKEN` | Bearer Token вебхука Zammad |
 
@@ -66,12 +68,13 @@
 
 1. Создайте группу для тикетов из VK (её имя укажите в `ZAMMAD_GROUP`) и пользователя-агента бота с доступом к этой группе.
 2. Создайте для этого агента API-токен с правом `ticket.agent` (Настройки → Система → Токены API) и укажите его в `ZAMMAD_API_TOKEN`.
-3. Создайте вебхук (Администрирование → Вебхуки):
+3. Создайте кастомные статусы тикетов (Настройки → Система → Статусы тикетов) с именами из `ZAMMAD_OPENED_STATE` и `ZAMMAD_CLOSED_STATE` (по умолчанию `vk_opened` и `vk_closed`). Бот ставит `ZAMMAD_OPENED_STATE` при создании тикета и новых сообщениях из VK, `ZAMMAD_CLOSED_STATE` — после успешной отправки ответа агента в VK. Ошибки смены статуса только пишутся в лог.
+4. Создайте вебхук (Администрирование → Вебхуки):
    - Endpoint: адрес бота, например `https://vk-bot.mydomain.com/webhook/zammad`;
    - Signature Token: значение `ZAMMAD_WEBHOOK_SECRET`;
    - Bearer Token: значение `BOT_ZAMMAD_TOKEN`;
    - метод `POST`, SSL-проверку можно отключить для внутреннего HTTP-адреса.
-4. Создайте триггер (Администрирование → Триггеры), который вызывает этот вебхук:
+5. Создайте триггер (Администрирование → Триггеры), который вызывает этот вебхук:
    - событие: создание статьи (`article.action = create`);
    - условия: `article.type_id = Note`, `article.sender_id = Agent`, `article.internal = false`, `ticket.group_id` — группа бота;
    - действие: `Webhook` → созданный вебхук.

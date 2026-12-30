@@ -189,6 +189,7 @@ final class InWorker
         // тикет записываем сразу: если дальше что-то сорвётся, повтор пойдёт по ветке «тикет есть»
         $ticketId = $this->zammad->createTicket($userId);
         $this->db->execute_query('INSERT INTO customers (user_id, zammad_ticket_id) VALUES (?, ?)', [$userId, $ticketId]);
+        $this->setOpenedState($ticketId);
 
         if ($history === []) {
             return 0;
@@ -297,14 +298,23 @@ final class InWorker
         );
 
         if (!$message->isOut()) {
-            try {
-                $this->zammad->changeTicketStateToOpen($ticketId);
-            } catch (\Throwable $e) {
-                $this->logger->exception($e, 'Не удалось сменить статус тикета Zammad на открытый', [
-                    'ticket_id' => $ticketId,
-                    'vk_message_id' => $messageId,
-                ]);
+            $this->setOpenedState($ticketId, $messageId);
+        }
+    }
+
+    /**
+     * Ошибка смены статуса только логируется.
+     */
+    private function setOpenedState(int $ticketId, ?int $vkMessageId = null): void
+    {
+        try {
+            $this->zammad->setTicketStateOpened($ticketId);
+        } catch (\Throwable $e) {
+            $context = ['ticket_id' => $ticketId];
+            if ($vkMessageId !== null) {
+                $context['vk_message_id'] = $vkMessageId;
             }
+            $this->logger->exception($e, 'Не удалось установить статус тикета Zammad ZAMMAD_OPENED_STATE', $context);
         }
     }
 

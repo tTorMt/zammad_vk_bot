@@ -30,6 +30,7 @@ final class Env
             'DB_HOST', 'DB_PORT', 'DB_NAME', 'DB_USER', 'DB_PASSWORD',
             'VK_GROUP_ID', 'VK_ACCESS_TOKEN', 'VK_CALLBACK_SECRET', 'VK_CONFIRMATION_CODE', 'VK_API_VERSION',
             'ZAMMAD_URL', 'ZAMMAD_API_TOKEN', 'ZAMMAD_GROUP', 'ZAMMAD_WEBHOOK_SECRET', 'BOT_ZAMMAD_TOKEN',
+            'ZAMMAD_OPENED_STATE', 'ZAMMAD_CLOSED_STATE',
         ] as $key) {
             if (!isset($values[$key]) && getenv($key) !== false) {
                 $values[$key] = (string) getenv($key);
